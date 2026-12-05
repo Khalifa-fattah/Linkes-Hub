@@ -692,7 +692,7 @@
             { icon: light ? 'moon' : 'sun', label: light ? 'المظهر الداكن' : 'المظهر الفاتح', fn: toggleTheme },
             { icon: 'cloud', label: 'المزامنة والنسخ الاحتياطي', fn: openSyncPanel }
         ];
-        if (deferredInstall) items.push({ icon: 'install', label: 'تثبيت التطبيق على الجهاز', fn: installApp });
+        if (!isStandalone()) items.push({ icon: 'install', label: 'تثبيت التطبيق على الجهاز', fn: installApp });
         openSheet('', items, `${nCats(cats)} • ${nSites(sites)} • ${nLinks(links)}`);
     }
 
@@ -964,7 +964,7 @@
             case 'off': return 'المزامنة غير مفعّلة';
             case 'busy': return 'جارٍ المزامنة…';
             case 'ok': return st.time ? `تمت المزامنة ${timeAgo(st.time)}` : 'المزامنة مفعّلة';
-            case 'auth': return 'سجّل الدخول لمتابعة المزامنة';
+            case 'auth': return 'سجّل الدخول لمتابعة المزامنة' + (st.message ? ` (${st.message})` : '');
             case 'offline': return 'لا يوجد اتصال — ستتم المزامنة لاحقاً';
             default: return 'تعذّرت المزامنة' + (st.message ? ` (${st.message})` : '');
         }
@@ -1054,7 +1054,7 @@
                     window.LinkVault.setRawEncrypted(parsed.vault);
                 }
                 const imported = sanitizeDb(parsed, now());
-                if (!imported.categories.length) { toast('الملف لا يحتوي بيانات صالحة', { type: 'err' }); return; }
+                if (!imported.categories.length && !parsed.vault) { toast('الملف لا يحتوي بيانات صالحة', { type: 'err' }); return; }
                 pushUndo();
                 db = sanitizeDb(LinkSync.merge(db, imported), 0);
                 commit(); render();
@@ -1068,8 +1068,13 @@
     /* =====================================================================
        PWA: التثبيت، المشاركة، Service Worker
        ===================================================================== */
+    const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+
     function installApp() {
-        if (!deferredInstall) return;
+        if (!deferredInstall) {
+            openPanel('تثبيت التطبيق', '<p class="help">لم يعرض المتصفح التثبيت المباشر. في كروم: القائمة ⋮ ثم «تثبيت التطبيق» أو «الإضافة إلى الشاشة الرئيسية». في آيفون: زر المشاركة ثم «إضافة إلى الشاشة الرئيسية». إن كان التطبيق مثبتاً فافتحه من قائمة التطبيقات.</p>');
+            return;
+        }
         deferredInstall.prompt();
         deferredInstall.userChoice.finally(() => { deferredInstall = null; });
     }
@@ -1238,7 +1243,9 @@
         el.importInput.addEventListener('change', e => { const f = e.target.files[0]; if (f) importData(f); e.target.value = ''; });
 
         window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
-        window.addEventListener('appinstalled', () => { deferredInstall = null; toast('تم تثبيت التطبيق'); });
+        window.addEventListener('appinstalled', () => { deferredInstall = null; el.installBtn.hidden = true; toast('تم تثبيت التطبيق'); });
+        el.installBtn.hidden = isStandalone();
+        el.installBtn.addEventListener('click', installApp);
     }
 
     /* =====================================================================
@@ -1246,7 +1253,7 @@
        ===================================================================== */
     function cacheEls() {
         const ids = ['homeView', 'detailView', 'catList', 'homeEmpty', 'linkList', 'detailEmpty', 'detailName', 'detailMeta', 'detailSearch', 'detailSearchWrap',
-            'searchInput', 'clearSearchBtn', 'brandBtn', 'backBtn', 'menuBtn', 'detailMenuBtn', 'syncBtn', 'fabBtn',
+            'searchInput', 'clearSearchBtn', 'brandBtn', 'backBtn', 'menuBtn', 'detailMenuBtn', 'syncBtn', 'installBtn', 'fabBtn',
             'sheet', 'sheetTitle', 'sheetBody', 'linkModal', 'linkForm', 'nameModal', 'nameForm', 'nameInput', 'confirmModal', 'confirmTitle', 'confirmMsg', 'confirmOk', 'confirmCancel',
             'toast', 'toastIc', 'toastMsg', 'toastAct', 'importInput', 'metaTheme',
             'urlInput', 'urlHint', 'titleInput', 'catInput', 'srvInput', 'tagsInput', 'notesInput', 'editLinkId'];
@@ -1262,6 +1269,7 @@
         loadUi();
         loadDb();
         bindEvents();
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
         history.replaceState({ lh: 'home' }, '');
         render();
         loadSortable().then(() => initSortable());
@@ -1275,7 +1283,11 @@
                 }
                 return doc;
             },
-            sanitize: d => sanitizeDb(d, 0),
+            sanitize: d => {
+                const doc = sanitizeDb(d, 0);
+                if (d && d.vault) doc.vault = d.vault;   // التنقية يجب ألا تُسقط الخزينة
+                return doc;
+            },
             applyDoc: applyRemote,
             onStatus: updateSyncUi
         });

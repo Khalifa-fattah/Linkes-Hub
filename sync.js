@@ -92,6 +92,17 @@
     return out;
   }
 
+  // اختيار الخزينة: نفس الخزينة ← الأحدث. خزينتان مختلفتان ← غير الفارغة، ثم الأقدم إنشاءً
+  function pickVault(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const newer = num(b.u) > num(a.u) ? b : a;
+    if ((a.vid || a.salt) === (b.vid || b.salt)) return newer;
+    if ((a.n === 0) !== (b.n === 0)) return a.n === 0 ? b : a;
+    if (num(a.createdAt) !== num(b.createdAt)) return num(a.createdAt) < num(b.createdAt) ? a : b;
+    return newer;
+  }
+
   function merge(a, b, nowTs) {
     const now = nowTs || Date.now();
     const tomb = {};
@@ -151,7 +162,7 @@
     // دمج الخزينة المشفرة بالأحدث
     const va = a && a.vault, vb = b && b.vault;
     if (va || vb) {
-      out.vault = (!va) ? vb : (!vb) ? va : ((num(vb.u)) > (num(va.u)) ? vb : va);
+      out.vault = pickVault(va, vb);
     }
     return out;
   }
@@ -228,7 +239,19 @@
     return gisPromise;
   }
 
-  function requestToken(interactive) {
+  function authError(code) {
+    const texts = {
+      popup_failed_to_open: 'المتصفح منع نافذة قوقل، اسمح بالنوافذ المنبثقة',
+      popup_closed: 'أُغلقت نافذة قوقل قبل إتمام الدخول',
+      access_denied: 'رُفض الإذن: تأكد أن بريدك مضاف ضمن Test users',
+      scope: 'لم تمنح إذن Drive، أعد المحاولة وفعّل مربع الإذن'
+    };
+    const e = new Error('auth');
+    e.detail = texts[code] || code || '';
+    return e;
+  }
+
+  function requestToken() {
     return loadGis().then(() => new Promise((resolve, reject) => {
       if (!tokenClient) {
         tokenClient = root.google.accounts.oauth2.initTokenClient({
@@ -237,31 +260,26 @@
           callback: r => {
             const p = pendingTok; pendingTok = null;
             if (!p) return;
-            if (r.error || !r.access_token) { p.reject(new Error('auth')); return; }
+            if (r.error || !r.access_token) { p.reject(authError(r.error)); return; }
+            if (String(r.scope || SCOPE).indexOf(SCOPE) === -1) { p.reject(authError('scope')); return; }
             ls.set(LS.token, JSON.stringify({ t: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 }));
             p.resolve(r.access_token);
           },
-          error_callback: () => { const p = pendingTok; pendingTok = null; if (p) p.reject(new Error('auth')); }
+          error_callback: err => { const p = pendingTok; pendingTok = null; if (p) p.reject(authError(err && err.type)); }
         });
       }
       pendingTok = { resolve, reject };
-      try { tokenClient.requestAccessToken({ prompt: interactive ? '' : 'none' }); }
-      catch (e) { pendingTok = null; reject(new Error('auth')); }
+      try { tokenClient.requestAccessToken(); }
+      catch (e) { pendingTok = null; reject(authError(e && e.message)); }
     }));
   }
 
+  // نافذة قوقل لا تُفتح إلا بضغطة من المستخدم، لذلك لا نطلب رمزاً في الخلفية
   async function ensureDriveToken(opts) {
     const t = readToken();
     if (t) return t;
-    // محاولة التجديد الصامت التلقائي في الخلفية أولاً دون مقاطعة المستخدم
-    try {
-      return await requestToken(false);
-    } catch (e) {
-      if (opts && (opts.interactive || opts.silentAuth)) {
-        return await requestToken(!!opts.interactive);
-      }
-      throw new Error('auth');
-    }
+    if (opts && opts.interactive) return requestToken();
+    throw new Error('auth');
   }
 
   async function driveApi(url, init) {
@@ -271,6 +289,10 @@
       headers: Object.assign({}, (init && init.headers) || {}, { Authorization: 'Bearer ' + token })
     }));
     if (res.status === 401) { ls.del(LS.token); throw new Error('auth'); }
+    if (res.status === 403) {
+      const body = await res.json().catch(() => null);
+      throw new Error((body && body.error && body.error.message) || 'http-403');
+    }
     return res;
   }
 
@@ -462,7 +484,7 @@
     } catch (e) {
       const m = String(e && e.message || e);
       if (m === 'auth') {
-        setStatus('auth', getProvider() === 'gist' ? 'رمز GitHub غير صالح أو منتهي' : '');
+        setStatus('auth', getProvider() === 'gist' ? 'رمز GitHub غير صالح أو منتهي' : (e.detail || ''));
       } else if (m === 'offline' || e instanceof TypeError) {
         setStatus('offline');
       } else {
@@ -486,7 +508,8 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') schedule(500); });
     root.addEventListener('online', () => schedule(500));
     setInterval(() => { if (document.visibilityState === 'visible') syncNow({}); }, POLL_MS);
-    if (isConnected()) syncNow({ silentAuth: true });
+    if (getProvider() === 'drive') loadGis().catch(() => {}); // تحميل مسبق حتى لا يُمنع فتح النافذة
+    if (isConnected()) syncNow({});
     else setStatus('off');
   }
 
@@ -536,7 +559,7 @@
     getProvider, setProvider,
     connect, disconnect, setClientId, getClientId,
     connectGist, disconnectGist, getGistToken, getGistId,
-    isConnected, merge, stable,
+    isConnected, merge, stable, pickVault,
     status: () => status,
     UNSORTED_ID
   };

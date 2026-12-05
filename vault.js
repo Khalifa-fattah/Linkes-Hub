@@ -167,6 +167,9 @@
                 check,
                 dataIv: buf2b64(dataIv),
                 data: encData,
+                vid: buf2b64(getRandomBytes(12)),
+                createdAt: Date.now(),
+                n: 0,
                 u: Date.now()
             };
 
@@ -238,6 +241,7 @@
 
             s.dataIv = buf2b64(dataIv);
             s.data = encData;
+            s.n = decryptedItems.length;
             s.u = Date.now();
 
             const ok = saveStoredRaw(s);
@@ -300,8 +304,12 @@
             const dataIv = getRandomBytes(12);
             const encData = await encryptString(JSON.stringify(decryptedItems), newKey, dataIv);
 
+            const old = getStoredRaw() || {};
             const record = {
                 v: 1,
+                vid: old.vid || old.salt,
+                createdAt: old.createdAt || 0,
+                n: decryptedItems.length,
                 salt: buf2b64(salt),
                 checkIv: buf2b64(checkIv),
                 check,
@@ -324,8 +332,12 @@
         setRawEncrypted(raw) {
             if (raw && raw.salt && raw.check && raw.data) {
                 const cur = getStoredRaw();
-                // دمج بناءً على طابع الوقت الأحدث
-                if (!cur || (raw.u && raw.u > (cur.u || 0))) {
+                const win = root.LinkSync.pickVault(cur, raw);
+                if (win === raw && (!cur || cur.data !== raw.data || cur.salt !== raw.salt)) {
+                    // خزينة مختلفة غير فارغة: نحتفظ بنسخة منها قبل استبدالها
+                    if (cur && cur.n !== 0 && (cur.vid || cur.salt) !== (raw.vid || raw.salt)) {
+                        try { localStorage.setItem(VAULT_STORE_KEY + '_backup', JSON.stringify(cur)); } catch (e) { /* ignore */ }
+                    }
                     saveStoredRaw(raw);
                     // إذا كانت مفتوحة وتغيرت، نقفلها لإعادة الفتح بالأمان
                     if (sessionKey) this.lock();
@@ -510,8 +522,17 @@
             }
         },
 
-        open() {
+        async open() {
             resetAutoLock();
+            // لا توجد خزينة محلية: نجلب السحابية أولاً حتى لا ننشئ خزينة فارغة بدلها
+            const sync = root.LinkSync;
+            if (!this.hasPassword() && sync && sync.isConnected()) {
+                await sync.syncNow({ interactive: true });
+                if (!this.hasPassword() && sync.status().state !== 'ok') {
+                    if (root.LinkVaultToast) root.LinkVaultToast('أكمل المزامنة أولاً ثم افتح الخزينة', 'info');
+                    return;
+                }
+            }
             if (this.isUnlocked()) {
                 this.openVaultModal();
             } else {
@@ -524,7 +545,7 @@
             this.el.authTitle.textContent = hasPass ? 'فتح الخزينة السرية' : 'إعداد كلمة مرور للخزينة';
             this.el.authDesc.textContent = hasPass
                 ? 'أدخل كلمة المرور لفك تشفير مفاتيح API والرموز السرية.'
-                : 'أنشئ كلمة مرور قوية لتشفير مفاتيحك. هذه الكلمة لا تُحفظ في أي مكان ولن يمكن استرجاع المفاتيح بدونها.';
+                : 'إن كانت لديك خزينة سابقة فاربط Google أولاً. وإلا فأنشئ كلمة مرور قوية لتشفير مفاتيحك. هذه الكلمة لا تُحفظ في أي مكان ولن يمكن استرجاع المفاتيح بدونها.';
             this.el.authConfirmWrap.hidden = hasPass;
             this.el.authPass.value = '';
             this.el.authPassConfirm.value = '';

@@ -4,7 +4,7 @@
  * - طلبات Google Drive/الحساب لا يتدخل فيها أبداً.
  * عند تعديل ملفات التطبيق غيّر رقم VERSION ليصل التحديث للمستخدمين.
  */
-const VERSION = 'v3.1.0';
+const VERSION = 'v3.2.0';
 const SHELL_CACHE = `linkhub-shell-${VERSION}`;
 const RUNTIME_CACHE = 'linkhub-runtime-v1';
 const RUNTIME_MAX = 300;
