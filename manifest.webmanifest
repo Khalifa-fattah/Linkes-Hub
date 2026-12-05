@@ -6,6 +6,7 @@
   "dir": "rtl",
   "start_url": "./",
   "scope": "./",
+  "id": "/Linkes-Hub/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0b1220",
